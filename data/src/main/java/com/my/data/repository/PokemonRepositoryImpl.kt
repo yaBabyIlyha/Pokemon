@@ -1,34 +1,1 @@
-package com.my.data.repository
-
-import com.my.data.api.PokemonApi
-import com.my.data.mappers.PokemonMapper
-import com.my.data.retrofit.RetrofitApi
-import com.my.domain.models.Pokemon
-import com.my.domain.repository.PokemonRepository
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.withContext
-
-class PokemonRepositoryImpl : PokemonRepository {
-
-    private val pokemonApi: PokemonApi by lazy {
-        RetrofitApi().retrofit.create(PokemonApi::class.java)
-    }
-
-    private val mapper = PokemonMapper()
-
-    override suspend fun getNextPage(offset: Int, pageSize: Int): List<Pokemon> {
-        return withContext(Dispatchers.IO) {
-            val pokemonsUrlList = mapper.mapUrls(pokemonApi.getPokemonsPaginated(offset, pageSize))
-            val deferredList = pokemonsUrlList.map { url ->
-                async {
-                    val networkPokemon = pokemonApi.getPokemonByUrl(url)
-                    val pokemonColor = pokemonApi.getPokemonColor(networkPokemon.id)
-                    mapper.map(networkPokemon, pokemonColor)
-                }
-            }
-            deferredList.awaitAll()
-        }
-    }
-}
+package com.my.data.repositoryimport android.content.Contextimport android.util.Logimport com.my.data.api.PokemonApiimport com.my.data.database.MainDbimport com.my.data.mappers.PokemonMapperimport com.my.data.retrofit.RetrofitApiimport com.my.domain.models.Pokemonimport com.my.domain.repository.PokemonRepositoryimport kotlinx.coroutines.Dispatchersimport kotlinx.coroutines.asyncimport kotlinx.coroutines.awaitAllimport kotlinx.coroutines.withContextclass PokemonRepositoryImpl(context: Context) : PokemonRepository {    private val pokemonApi: PokemonApi by lazy {        RetrofitApi().retrofit.create(PokemonApi::class.java)    }    private val mapper = PokemonMapper()    private val db = MainDb.getDb(context)    override suspend fun getNextPage(offset: Int, pageSize: Int): List<Pokemon> {        return try {            val startId = offset + 1            val endId = pageSize + offset            val allInCache = withContext(Dispatchers.IO) {                (startId until endId).all { id ->                    isPokemonInCache(id)                }            }            if (allInCache) {                Log.d("myinfo", "Trying to take pokemon list from cache")                getFromCache(offset, pageSize)            } else {                Log.d("myinfo", "Trying to take pokemon list from network")                getFromNetwork(offset, pageSize)            }        } catch (e: Exception) {            Log.e("myproblems", "Error getting next page", e)            emptyList<Pokemon>()        }    }    private suspend fun isPokemonInCache(id: Int): Boolean {        return try {            db.getDao().getPokemonById(id) != null        } catch (e: Exception) {            Log.e("myproblems", "Error checking pokemon in cache", e)            false        }    }    private suspend fun getFromCache(offset: Int, pageSize: Int): List<Pokemon> {        return try {            val list = mutableListOf<Pokemon>()            for (i in offset until offset + pageSize) {                val pokemon = db.getDao().getPokemonById(i)                if (pokemon != null) {                    list.add(mapper.mapFromLocalToDomain(pokemon))                }            }            list        } catch (e: Exception) {            Log.e("myproblems", "Error getting list from cache", e)            emptyList<Pokemon>()        }    }    private suspend fun getFromNetwork(offset: Int, pageSize: Int): List<Pokemon> {        try {            return withContext(Dispatchers.IO) {                val pokemonUrlList =                    mapper.mapUrls(pokemonApi.getPokemonsPaginated(offset, pageSize))                val deferredList = pokemonUrlList.map { url ->                    async {                        val networkPokemon = pokemonApi.getPokemonByUrl(url)                        val pokemonColor = pokemonApi.getPokemonColor(networkPokemon.id)                        db.getDao().insertPokemon(                            mapper.mapFromNetworkToLocalModel(                                networkPokemon, pokemonColor                            )                        )                        mapper.mapFromNetworkToDomainModel(networkPokemon, pokemonColor)                    }                }                deferredList.awaitAll()            }        } catch (e: Exception) {            Log.e("myproblems", "Unable to get list from network", e)            emptyList<Pokemon>()        }        return emptyList()    }}
