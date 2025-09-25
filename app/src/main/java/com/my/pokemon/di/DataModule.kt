@@ -7,6 +7,6 @@ import org.koin.dsl.module
 val dataModule = module {
 
     single<PokemonRepository> {
-        PokemonRepositoryImpl()
+        PokemonRepositoryImpl(context = get())
     }
 }
